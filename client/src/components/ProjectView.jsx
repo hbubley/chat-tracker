@@ -42,14 +42,14 @@ function Item({ item, defaultOpen }) {
   );
 }
 
-export default function IdeaView({ id }) {
-  const [idea, setIdea] = useState(null);
+export default function ProjectView({ id }) {
+  const [project, setProject] = useState(null);
   const [tab, setTab] = useState('chats');
   const [working, setWorking] = useState(null); // which generator is running
   const [error, setError] = useState(null);
 
   const load = useCallback(
-    () => get('/api/idea/' + id).then(setIdea).catch(e => setError(e.message)),
+    () => get('/api/project/' + id).then(setProject).catch(e => setError(e.message)),
     [id]
   );
   useEffect(() => { load(); }, [load]);
@@ -58,7 +58,7 @@ export default function IdeaView({ id }) {
     setWorking(kind);
     setError(null);
     try {
-      await post(`/api/idea/${id}/generate`, { kind });
+      await post(`/api/project/${id}/generate`, { kind });
       await load();
       setTab('outcomes');
     } catch (e) {
@@ -69,22 +69,22 @@ export default function IdeaView({ id }) {
   }
 
   async function add(title, text) {
-    await post(`/api/idea/${id}/add`, { kind: tab, title, text });
+    await post(`/api/project/${id}/add`, { kind: tab, title, text });
     await load();
   }
 
-  if (!idea) {
+  if (!project) {
     return <div className={page}>{error ? <div className={alert}>{error}</div> : <div className={skeleton} />}</div>;
   }
 
-  const items = idea[tab];
+  const items = project[tab];
 
   return (
     <div className={page}>
       <header className={pageHead}>
         <div className="min-w-0">
           <div className={eyebrow}>
-            Idea <span className="font-mono text-fg-3">/ {id}</span>
+            Project <span className="font-mono text-fg-3">/ {id}</span>
           </div>
           <h1 className={h1}>{humanize(id)}</h1>
         </div>
@@ -113,7 +113,7 @@ export default function IdeaView({ id }) {
       {working && (
         <div className="flex items-center gap-2.5 mb-5 px-3 py-2.5 rounded-lg border border-line bg-surface text-[13px] text-fg-2">
           <span className="size-3 rounded-full border-[1.5px] border-line-2 border-t-accent animate-spin" />
-          Claude is reading this idea's chats and context to write a {working}. This can take a minute or two.
+          Claude is reading this project's chats and context to write a {working}. This can take a minute or two.
         </div>
       )}
       {error && <div className={alert}>{error}</div>}
@@ -136,7 +136,7 @@ export default function IdeaView({ id }) {
             >
               <Icon name={t.icon} />
               {t.label}
-              <span className={count + (on ? ' !bg-accent-soft !text-accent' : '')}>{idea[t.key].length}</span>
+              <span className={count + (on ? ' !bg-accent-soft !text-accent' : '')}>{project[t.key].length}</span>
             </button>
           );
         })}

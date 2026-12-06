@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Chat Tracker API: your Claude chats land in an inbox as markdown; flag one and it becomes an idea.
+// Chat Tracker API: your Claude chats land in an inbox as markdown; flag one and it becomes a project.
 // Run: node server.js  ->  http://localhost:8765   (Node 18+, no dependencies)
 // Serves the built React UI from client/dist if present (npm run build).
 // The data folder is chosen in the app on first launch (see config.js).
@@ -73,14 +73,14 @@ function items(dir, withText) {
       return o;
     });
 }
-const idea = s => ({
+const project = s => ({
   id: s,
   chats: items(path.join(PROJ, s, 'chats'), true),
   context: items(path.join(PROJ, s, 'context'), true),
   outcomes: items(path.join(PROJ, s, 'outcomes'), true),
 });
 
-// Run your installed Claude Code CLI headlessly inside the idea's folder. It reads the chats and
+// Run your installed Claude Code CLI headlessly inside the project's folder. It reads the chats and
 // context itself (read-only tools), using whatever login, model and settings you use in the terminal.
 function claude(prompt, cwd) {
   const args = ['-p', '--output-format', 'json', '--tools', 'Read,Glob,Grep',
@@ -112,17 +112,17 @@ function claude(prompt, cwd) {
 }
 
 const PROMPTS = {
-  summary: 'Write a holistic summary of this idea: the core concept, key decisions, open questions, and suggested next steps.',
-  skill: 'Turn this idea into a reusable Claude skill. Output a complete SKILL.md with YAML frontmatter (name, description) followed by clear instructions.',
-  plan: 'Write a concrete build plan for this idea: scope, milestones, and the first three actions.',
+  summary: 'Write a holistic summary of this project: the core concept, key decisions, open questions, and suggested next steps.',
+  skill: 'Turn this project into a reusable Claude skill. Output a complete SKILL.md with YAML frontmatter (name, description) followed by clear instructions.',
+  plan: 'Write a concrete build plan for this project: scope, milestones, and the first three actions.',
 };
 
 async function generate(s, kind) {
-  const dir = path.join(PROJ, s), pr = idea(s);
+  const dir = path.join(PROJ, s), pr = project(s);
   if (!pr.chats.length && !pr.context.length) throw new Error('Add a chat or some context first.');
   const out = await claude(
     `${PROMPTS[kind]}\n\n` +
-    'Everything about this idea is in the current folder: conversations in chats/, notes and references in context/, ' +
+    'Everything about this project is in the current folder: conversations in chats/, notes and references in context/, ' +
     'and anything generated earlier in outcomes/. Read all of chats/ and context/ before writing. ' +
     'Reply with only the finished document in markdown, with no preamble.',
     dir
@@ -169,11 +169,11 @@ http.createServer(async (req, res) => {
 
     if (req.method === 'GET') {
       if (p === '/api/state') {
-        const ideas = fs.readdirSync(PROJ, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
-        return send(res, { inbox: items(INBOX), ideas, lastSync });
+        const projects = fs.readdirSync(PROJ, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
+        return send(res, { inbox: items(INBOX), projects, lastSync });
       }
       if ((m = p.match(/^\/api\/inbox\/([\w-]+)$/))) return send(res, { text: rd(path.join(INBOX, m[1] + '.md')) });
-      if ((m = p.match(/^\/api\/idea\/([\w-]+)$/))) return send(res, idea(m[1]));
+      if ((m = p.match(/^\/api\/project\/([\w-]+)$/))) return send(res, project(m[1]));
       if (p.startsWith('/api/')) return send(res, { error: 'not found' }, 404);
       return serveStatic(res, p);
     }
@@ -183,15 +183,15 @@ http.createServer(async (req, res) => {
       wr(path.join(INBOX, uniq(INBOX, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
     } else if (p === '/api/flag') {
       if (!/^[\w-]+$/.test(d.id)) throw new Error('bad id');
-      if (fs.existsSync(path.join(PROJ, d.id))) throw new Error('An idea with this name already exists.');
+      if (fs.existsSync(path.join(PROJ, d.id))) throw new Error('A project with this name already exists.');
       const dst = path.join(PROJ, d.id, 'chats', d.id + '.md');
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.renameSync(path.join(INBOX, d.id + '.md'), dst);
       fs.mkdirSync(path.join(PROJ, d.id, 'context'), { recursive: true });
-    } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/add$/))) {
+    } else if ((m = p.match(/^\/api\/project\/([\w-]+)\/add$/))) {
       const sub = d.kind === 'chats' ? 'chats' : 'context', dir = path.join(PROJ, m[1], sub);
       wr(path.join(dir, uniq(dir, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
-    } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/generate$/))) {
+    } else if ((m = p.match(/^\/api\/project\/([\w-]+)\/generate$/))) {
       await generate(m[1], PROMPTS[d.kind] ? d.kind : 'summary');
     }
     send(res, { ok: true });

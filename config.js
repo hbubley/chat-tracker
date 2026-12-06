@@ -29,18 +29,25 @@ function setRoot(input) {
   if (!path.isAbsolute(p)) throw new Error('Use a full path, like ~/Documents/Chat Tracker.');
   const root = path.resolve(p);
   if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) throw new Error('That path is a file, not a folder.');
-  for (const d of ['inbox', 'ideas']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  migrate(root);
+  for (const d of ['inbox', 'projects']) fs.mkdirSync(path.join(root, d), { recursive: true });
   fs.accessSync(root, fs.constants.W_OK);
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
   fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...readConfig(), root }, null, 2));
   return root;
 }
 
+// Builds that briefly called projects "ideas" created ideas/; move it to projects/ once.
+function migrate(root) {
+  const from = path.join(root, 'ideas'), to = path.join(root, 'projects');
+  if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+}
+
 // Paths inside a root.
-const dirs = root => ({
+const dirs = root => (migrate(root), {
   ROOT: root,
   INBOX: path.join(root, 'inbox'),
-  PROJ: path.join(root, 'ideas'),
+  PROJ: path.join(root, 'projects'),
 });
 
 module.exports = { getRoot, setRoot, dirs, SUGGESTED, CONFIG_FILE };

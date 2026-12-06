@@ -47,7 +47,7 @@ function SectionHead({ title, n, children }) {
 
 const INBOX_PAGE = 60;
 
-export default function Sidebar({ inbox, ideas, view, root, syncing, onSync, onNew, onChat, onIdea, onChangeFolder }) {
+export default function Sidebar({ inbox, projects, view, root, syncing, onSync, onNew, onChat, onProject, onChangeFolder }) {
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(INBOX_PAGE);
   const needle = q.trim().toLowerCase();
@@ -68,15 +68,15 @@ export default function Sidebar({ inbox, ideas, view, root, syncing, onSync, onN
       </button>
 
       <nav className="flex flex-col gap-px min-h-0 md:overflow-y-auto -mx-1 px-1">
-        <SectionHead title="Ideas" n={ideas.length} />
-        {ideas.length === 0 && <div className="px-2 py-1 text-[12.5px] text-fg-3">Flag a chat to start one</div>}
-        {ideas.map(p => (
+        <SectionHead title="Projects" n={projects.length} />
+        {projects.length === 0 && <div className="px-2 py-1 text-[12.5px] text-fg-3">Flag a chat to start one</div>}
+        {projects.map(p => (
           <Row
             key={p}
             icon="spark"
             label={humanize(p)}
-            active={view.type === 'idea' && view.id === p}
-            onClick={() => onIdea(p)}
+            active={view.type === 'project' && view.id === p}
+            onClick={() => onProject(p)}
           />
         ))}
 
