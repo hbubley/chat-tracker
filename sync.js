@@ -4,7 +4,7 @@
 //   node sync.js                      one-time sync of Claude Code sessions (~/.claude/projects)
 //   node sync.js --export file.json   import conversations.json from a claude.ai data export
 // Re-running is safe: chats are tracked in <folder>/.synced.json and updated in place,
-// even after you flag them and they move into a project's chats/ folder.
+// even after you flag them and they move into an idea's chats/ folder.
 const fs = require('fs'), path = require('path'), os = require('os');
 const { getRoot, dirs } = require('./config');
 

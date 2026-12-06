@@ -45,7 +45,7 @@ export default function Setup({ current, suggested, onDone, onCancel }) {
         </div>
         <h1 className={h1}>{firstRun ? 'Where should your chats live?' : 'Change data folder'}</h1>
         <p className="mt-2 mb-7 text-fg-2">
-          Chat Tracker saves every chat, project and generated outcome as plain markdown in this folder,
+          Chat Tracker saves every chat, idea and generated outcome as plain markdown in this folder,
           so it doubles as context you can open, search or sync anywhere.
         </p>
 

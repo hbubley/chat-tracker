@@ -3,19 +3,19 @@ import { get, post } from './api.js';
 import Sidebar from './components/Sidebar.jsx';
 import NewChat from './components/NewChat.jsx';
 import ChatView from './components/ChatView.jsx';
-import ProjectView from './components/ProjectView.jsx';
+import IdeaView from './components/IdeaView.jsx';
 import Setup from './components/Setup.jsx';
 import Icon from './components/Icon.jsx';
 import { btnPrimary, h1 } from './components/ui.js';
 
-const EMPTY = { inbox: [], projects: [] };
+const EMPTY = { inbox: [], ideas: [] };
 
 export default function App() {
   const [config, setConfig] = useState(null); // { root, suggested } once loaded
   const [configError, setConfigError] = useState(null);
   const [state, setState] = useState(EMPTY);
   const [syncing, setSyncing] = useState(false);
-  // view: { type: 'empty' | 'new' | 'chat' | 'project' | 'setup', id? }
+  // view: { type: 'empty' | 'new' | 'chat' | 'idea' | 'setup', id? }
   const [view, setView] = useState({ type: 'empty' });
   const ready = !!config?.root && view.type !== 'setup';
   const readyRef = useRef(false);
@@ -56,7 +56,7 @@ export default function App() {
   async function flag(id) {
     await post('/api/flag', { id });
     await refresh();
-    setView({ type: 'project', id });
+    setView({ type: 'idea', id });
   }
 
   const title = view.type === 'chat'
@@ -91,7 +91,7 @@ export default function App() {
     <div className="flex flex-col md:flex-row min-h-full md:h-full">
       <Sidebar
         inbox={state.inbox}
-        projects={state.projects}
+        ideas={state.ideas}
         view={view}
         root={config.root}
         syncing={syncing}
@@ -99,7 +99,7 @@ export default function App() {
         onChangeFolder={() => setView({ type: 'setup' })}
         onNew={() => setView({ type: 'new' })}
         onChat={id => setView({ type: 'chat', id })}
-        onProject={id => setView({ type: 'project', id })}
+        onIdea={id => setView({ type: 'idea', id })}
       />
       <main className="flex-1 min-w-0 overflow-auto">
         {view.type === 'empty' && (
@@ -110,7 +110,7 @@ export default function App() {
             <h1 className={h1 + ' !text-xl'}>Every Claude chat, in one place.</h1>
             <p className="max-w-[400px] mt-2 mb-[22px] text-fg-2">
               Your Claude Code sessions land in the inbox automatically. Flag the ones worth keeping to turn them
-              into projects, then have Claude write a summary, a skill or a build plan from them.
+              into ideas, then have Claude write a summary, a skill or a build plan from them.
             </p>
             <div className="flex items-center gap-2">
               <button className={btnPrimary} onClick={syncNow} disabled={syncing}>
@@ -129,7 +129,7 @@ export default function App() {
           <NewChat onSaved={() => { refresh(); setView({ type: 'empty' }); }} />
         )}
         {view.type === 'chat' && <ChatView key={view.id} id={view.id} title={title} onFlag={flag} />}
-        {view.type === 'project' && <ProjectView key={view.id} id={view.id} />}
+        {view.type === 'idea' && <IdeaView key={view.id} id={view.id} />}
       </main>
     </div>
   );

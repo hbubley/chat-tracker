@@ -27,7 +27,7 @@ export default function ChatView({ id, title, onFlag }) {
           <h1 className={h1}>{title}</h1>
         </div>
         <button className={btn} onClick={flag} disabled={flagging}>
-          <Icon name="flag" /> {flagging ? 'Flagging…' : 'Flag as project'}
+          <Icon name="flag" /> {flagging ? 'Flagging…' : 'Flag as idea'}
         </button>
       </header>
       {error && <div className={alert}>{error}</div>}
