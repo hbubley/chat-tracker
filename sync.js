@@ -75,7 +75,9 @@ function syncCode(root) {
         } catch {}
       }
       if (!msgs.length) continue;
-      const first = msgs.find(m => m[0] === 'User' && !m[1].startsWith('<'));
+      // Title from the first message you actually typed (skip injected skill/command/system text).
+      const typed = t => !/^(<|Base directory for this skill|Caveat:|\[Request interrupted)/.test(t);
+      const first = msgs.find(m => m[0] === 'User' && typed(m[1]));
       const title = (first ? first[1] : f).replace(/\s+/g, ' ').slice(0, 70);
       if (put(key, mtime, title, `_Claude Code · ${dir}_\n\n` + msgs.map(([r, t]) => `**${r}:**\n${t}`).join('\n\n'))) n++;
     }

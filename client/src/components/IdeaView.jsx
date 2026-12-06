@@ -110,6 +110,12 @@ export default function IdeaView({ id }) {
         </div>
       </header>
 
+      {working && (
+        <div className="flex items-center gap-2.5 mb-5 px-3 py-2.5 rounded-lg border border-line bg-surface text-[13px] text-fg-2">
+          <span className="size-3 rounded-full border-[1.5px] border-line-2 border-t-accent animate-spin" />
+          Claude is reading this idea's chats and context to write a {working}. This can take a minute or two.
+        </div>
+      )}
       {error && <div className={alert}>{error}</div>}
 
       <div role="tablist" className="flex gap-1 border-b border-line mb-4">

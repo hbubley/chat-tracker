@@ -11,6 +11,8 @@ const PATHS = {
   layers: 'M8 2.5 13.5 5.5 8 8.5 2.5 5.5ZM2.5 8.5 8 11.5l5.5-3',
   list: 'M5.5 4.5h8M5.5 8h8M5.5 11.5h8M2.5 4.5h.01M2.5 8h.01M2.5 11.5h.01',
   check: 'M3.5 8.5 6.5 11.5 12.5 4.5',
+  sync: 'M13 8a5 5 0 0 1-8.7 3.4M3 8a5 5 0 0 1 8.7-3.4M11.7 2.5v2.1H9.6M4.3 13.5v-2.1h2.1',
+  search: 'M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM13.5 13.5l-3-3',
 };
 
 export default function Icon({ name, size = 16, className = '' }) {

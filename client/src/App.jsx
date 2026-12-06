@@ -3,26 +3,42 @@ import { get, post } from './api.js';
 import Sidebar from './components/Sidebar.jsx';
 import NewChat from './components/NewChat.jsx';
 import ChatView from './components/ChatView.jsx';
-import ProjectView from './components/ProjectView.jsx';
+import IdeaView from './components/IdeaView.jsx';
 import Setup from './components/Setup.jsx';
 import Icon from './components/Icon.jsx';
 import { btnPrimary, h1 } from './components/ui.js';
 
+const EMPTY = { inbox: [], ideas: [] };
+
 export default function App() {
   const [config, setConfig] = useState(null); // { root, suggested } once loaded
   const [configError, setConfigError] = useState(null);
-  const [state, setState] = useState({ inbox: [], projects: [] });
-  // view: { type: 'empty' | 'new' | 'chat' | 'project' | 'setup', id? }
+  const [state, setState] = useState(EMPTY);
+  const [syncing, setSyncing] = useState(false);
+  // view: { type: 'empty' | 'new' | 'chat' | 'idea' | 'setup', id? }
   const [view, setView] = useState({ type: 'empty' });
   const ready = !!config?.root && view.type !== 'setup';
   const readyRef = useRef(false);
   readyRef.current = ready;
 
   const refresh = useCallback(() => get('/api/state').then(setState).catch(console.error), []);
+
+  const syncNow = useCallback(async () => {
+    setSyncing(true);
+    try { await post('/api/sync', {}); await refresh(); } catch (e) { console.error(e); } finally { setSyncing(false); }
+  }, [refresh]);
+
   useEffect(() => {
     get('/api/config').then(setConfig).catch(e => setConfigError(e.message));
   }, []);
-  useEffect(() => { if (config?.root) refresh(); }, [config?.root, refresh]);
+
+  // Load on start, then keep the inbox fresh while the app is open (the server syncs every minute).
+  useEffect(() => {
+    if (!config?.root) return;
+    refresh();
+    const t = setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
+    return () => clearInterval(t);
+  }, [config?.root, refresh]);
 
   // "N" opens a new chat when not typing somewhere.
   useEffect(() => {
@@ -40,7 +56,7 @@ export default function App() {
   async function flag(id) {
     await post('/api/flag', { id });
     await refresh();
-    setView({ type: 'project', id });
+    setView({ type: 'idea', id });
   }
 
   const title = view.type === 'chat'
@@ -63,10 +79,9 @@ export default function App() {
         suggested={config.suggested}
         onCancel={config.root ? () => setView({ type: 'empty' }) : null}
         onDone={root => {
-          setState({ inbox: [], projects: [] });
+          setState(EMPTY);
           setConfig(c => ({ ...c, root }));
           setView({ type: 'empty' });
-          refresh();
         }}
       />
     );
@@ -76,13 +91,15 @@ export default function App() {
     <div className="flex flex-col md:flex-row min-h-full md:h-full">
       <Sidebar
         inbox={state.inbox}
-        projects={state.projects}
+        ideas={state.ideas}
         view={view}
         root={config.root}
+        syncing={syncing}
+        onSync={syncNow}
         onChangeFolder={() => setView({ type: 'setup' })}
         onNew={() => setView({ type: 'new' })}
         onChat={id => setView({ type: 'chat', id })}
-        onProject={id => setView({ type: 'project', id })}
+        onIdea={id => setView({ type: 'idea', id })}
       />
       <main className="flex-1 min-w-0 overflow-auto">
         {view.type === 'empty' && (
@@ -90,20 +107,29 @@ export default function App() {
             <div className="grid place-items-center size-11 mb-5 rounded-xl text-accent bg-surface border border-line-2 shadow-card">
               <Icon name="layers" size={22} />
             </div>
-            <h1 className={h1 + ' !text-xl'}>Collect chats. Keep the good ones.</h1>
-            <p className="max-w-[380px] mt-2 mb-[22px] text-fg-2">
-              Paste a conversation into the inbox, then flag the ones worth keeping to turn them into projects.
+            <h1 className={h1 + ' !text-xl'}>Every Claude chat, in one place.</h1>
+            <p className="max-w-[400px] mt-2 mb-[22px] text-fg-2">
+              Your Claude Code sessions land in the inbox automatically. Flag the ones worth keeping to turn them
+              into ideas, then have Claude write a summary, a skill or a build plan from them.
             </p>
-            <button className={btnPrimary} onClick={() => setView({ type: 'new' })}>
-              <Icon name="plus" /> New chat <kbd className="ml-1">N</kbd>
-            </button>
+            <div className="flex items-center gap-2">
+              <button className={btnPrimary} onClick={syncNow} disabled={syncing}>
+                <Icon name="sync" className={syncing ? 'animate-spin' : ''} /> {syncing ? 'Syncing…' : 'Sync now'}
+              </button>
+              <button
+                className="inline-flex items-center gap-[7px] h-8 px-3 rounded-lg text-[13px] font-medium text-fg-2 hover:text-fg"
+                onClick={() => setView({ type: 'new' })}
+              >
+                Paste a chat <kbd>N</kbd>
+              </button>
+            </div>
           </div>
         )}
         {view.type === 'new' && (
           <NewChat onSaved={() => { refresh(); setView({ type: 'empty' }); }} />
         )}
         {view.type === 'chat' && <ChatView key={view.id} id={view.id} title={title} onFlag={flag} />}
-        {view.type === 'project' && <ProjectView key={view.id} id={view.id} />}
+        {view.type === 'idea' && <IdeaView key={view.id} id={view.id} />}
       </main>
     </div>
   );
