@@ -13,8 +13,10 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^8.2.2",
+    "tailwindcss": "^4.3.5",
     "vite": "^5.4.0"
   }
 }
