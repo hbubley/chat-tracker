@@ -42,14 +42,14 @@ function Item({ item, defaultOpen }) {
   );
 }
 
-export default function ProjectView({ id }) {
-  const [project, setProject] = useState(null);
+export default function IdeaView({ id }) {
+  const [idea, setIdea] = useState(null);
   const [tab, setTab] = useState('chats');
   const [working, setWorking] = useState(null); // which generator is running
   const [error, setError] = useState(null);
 
   const load = useCallback(
-    () => get('/api/project/' + id).then(setProject).catch(e => setError(e.message)),
+    () => get('/api/idea/' + id).then(setIdea).catch(e => setError(e.message)),
     [id]
   );
   useEffect(() => { load(); }, [load]);
@@ -58,7 +58,7 @@ export default function ProjectView({ id }) {
     setWorking(kind);
     setError(null);
     try {
-      await post(`/api/project/${id}/generate`, { kind });
+      await post(`/api/idea/${id}/generate`, { kind });
       await load();
       setTab('outcomes');
     } catch (e) {
@@ -69,22 +69,22 @@ export default function ProjectView({ id }) {
   }
 
   async function add(title, text) {
-    await post(`/api/project/${id}/add`, { kind: tab, title, text });
+    await post(`/api/idea/${id}/add`, { kind: tab, title, text });
     await load();
   }
 
-  if (!project) {
+  if (!idea) {
     return <div className={page}>{error ? <div className={alert}>{error}</div> : <div className={skeleton} />}</div>;
   }
 
-  const items = project[tab];
+  const items = idea[tab];
 
   return (
     <div className={page}>
       <header className={pageHead}>
         <div className="min-w-0">
           <div className={eyebrow}>
-            Project <span className="font-mono text-fg-3">/ {id}</span>
+            Idea <span className="font-mono text-fg-3">/ {id}</span>
           </div>
           <h1 className={h1}>{humanize(id)}</h1>
         </div>
@@ -130,7 +130,7 @@ export default function ProjectView({ id }) {
             >
               <Icon name={t.icon} />
               {t.label}
-              <span className={count + (on ? ' !bg-accent-soft !text-accent' : '')}>{project[t.key].length}</span>
+              <span className={count + (on ? ' !bg-accent-soft !text-accent' : '')}>{idea[t.key].length}</span>
             </button>
           );
         })}

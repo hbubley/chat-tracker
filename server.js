@@ -1,14 +1,50 @@
 #!/usr/bin/env node
-// Chat Tracker API: chats live as markdown files in folders; flag one and it becomes a project.
+// Chat Tracker API: your Claude chats land in an inbox as markdown; flag one and it becomes an idea.
 // Run: node server.js  ->  http://localhost:8765   (Node 18+, no dependencies)
 // Serves the built React UI from client/dist if present (npm run build).
-// Optional: set ANTHROPIC_API_KEY to enable AI summaries / skill generation.
-const http = require('http'), fs = require('fs'), path = require('path');
+// The data folder is chosen in the app on first launch (see config.js).
+// Claude Code sessions are synced into the inbox automatically (see sync.js), and
+// summaries / skills / plans are written by your installed `claude` CLI, using your normal login.
+const http = require('http'), fs = require('fs'), path = require('path'), { execFile, spawn } = require('child_process');
+const { getRoot, setRoot, dirs, SUGGESTED } = require('./config');
+const { syncCode } = require('./sync');
 
-const ROOT = path.join(__dirname, 'data');
-const INBOX = path.join(ROOT, 'inbox'), PROJ = path.join(ROOT, 'projects');
 const DIST = path.join(__dirname, 'client', 'dist');
-[INBOX, PROJ].forEach(d => fs.mkdirSync(d, { recursive: true }));
+let ROOT = null, INBOX = null, PROJ = null;
+function use(root) {
+  ROOT = root;
+  if (!root) { INBOX = PROJ = null; return; }
+  ({ INBOX, PROJ } = dirs(root));
+  [INBOX, PROJ].forEach(d => fs.mkdirSync(d, { recursive: true }));
+  sync();
+}
+
+// Pull new or updated Claude Code sessions into the inbox.
+let lastSync = null;
+function sync() {
+  if (!ROOT) return 0;
+  try {
+    const n = syncCode(ROOT);
+    lastSync = Date.now();
+    if (n) console.log(`Synced ${n} Claude Code session${n === 1 ? '' : 's'}`);
+    return n;
+  } catch (e) {
+    console.error('Sync failed:', e.message);
+    return 0;
+  }
+}
+use(getRoot());
+setInterval(sync, 60_000);
+
+// Native folder picker (macOS). Resolves to a path, or null if cancelled.
+function pickFolder() {
+  if (process.platform !== 'darwin') return Promise.reject(new Error('Browse is only available on macOS. Type a path instead.'));
+  const script = 'POSIX path of (choose folder with prompt "Choose where Chat Tracker keeps your chats")';
+  return new Promise((ok, fail) => execFile('osascript', ['-e', script], (err, out) => {
+    if (err) return /-128/.test(String(err.message)) ? ok(null) : fail(err);
+    ok(out.trim().replace(/\/$/, '') || '/');
+  }));
+}
 
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'untitled';
 const rd = p => fs.readFileSync(p, 'utf8');
@@ -20,55 +56,81 @@ const uniq = (dir, name) => {
 };
 const titleOf = (t, fb) => { const l = t.split('\n')[0]; return l.startsWith('# ') ? l.slice(2).trim() : fb; };
 
+// First bytes of a file: enough for the "# Title" line without reading long chats in full.
+function head(p) {
+  const fd = fs.openSync(p, 'r'), buf = Buffer.alloc(400);
+  try { return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, 400, 0)); } finally { fs.closeSync(fd); }
+}
 function items(dir, withText) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(f => f.endsWith('.md'))
     .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
     .sort((a, b) => b.m - a.m)
-    .map(({ f }) => {
-      const t = rd(path.join(dir, f)), o = { id: f.slice(0, -3), title: titleOf(t, f.slice(0, -3)) };
+    .map(({ f, m }) => {
+      const p = path.join(dir, f), t = withText ? rd(p) : head(p);
+      const o = { id: f.slice(0, -3), title: titleOf(t, f.slice(0, -3)), updated: m };
       if (withText) o.text = t;
       return o;
     });
 }
-const project = s => ({
+const idea = s => ({
   id: s,
   chats: items(path.join(PROJ, s, 'chats'), true),
   context: items(path.join(PROJ, s, 'context'), true),
   outcomes: items(path.join(PROJ, s, 'outcomes'), true),
 });
 
-async function llm(prompt) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return null;
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
-      max_tokens: 4000,
-      messages: [{ role: 'user', content: prompt }],
-    }),
+// Run your installed Claude Code CLI headlessly inside the idea's folder. It reads the chats and
+// context itself (read-only tools), using whatever login, model and settings you use in the terminal.
+function claude(prompt, cwd) {
+  const args = ['-p', '--output-format', 'json', '--tools', 'Read,Glob,Grep',
+    '--permission-mode', 'dontAsk', '--no-session-persistence'];
+  if (process.env.CLAUDE_MODEL) args.push('--model', process.env.CLAUDE_MODEL);
+  return new Promise((ok, fail) => {
+    const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const timer = setTimeout(() => child.kill('SIGTERM'), 10 * 60_000);
+    child.stdout.on('data', d => out += d);
+    child.stderr.on('data', d => err += d);
+    child.on('error', e => {
+      clearTimeout(timer);
+      fail(e.code === 'ENOENT'
+        ? new Error('Claude Code CLI not found. Install it and run `claude` once to sign in.')
+        : e);
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      let r;
+      try { r = JSON.parse(out); } catch {
+        return fail(new Error((err || out || `claude exited with code ${code}`).trim().slice(0, 500)));
+      }
+      if (r.is_error || !r.result) return fail(new Error(String(r.result || r.error || 'Claude returned no output.').slice(0, 500)));
+      ok(r.result.trim());
+    });
+    child.stdin.end(prompt);
   });
-  if (!r.ok) throw new Error(`Anthropic API ${r.status}: ${await r.text()}`);
-  return (await r.json()).content.map(b => b.text || '').join('');
 }
 
 const PROMPTS = {
-  summary: 'Write a holistic summary of this project: the core idea, key decisions, open questions, and suggested next steps.',
-  skill: 'Turn this project into a reusable Claude skill. Output a complete SKILL.md with YAML frontmatter (name, description) followed by clear instructions.',
-  plan: 'Write a concrete build plan for this project: scope, milestones, and first three actions.',
+  summary: 'Write a holistic summary of this idea: the core concept, key decisions, open questions, and suggested next steps.',
+  skill: 'Turn this idea into a reusable Claude skill. Output a complete SKILL.md with YAML frontmatter (name, description) followed by clear instructions.',
+  plan: 'Write a concrete build plan for this idea: scope, milestones, and the first three actions.',
 };
 
 async function generate(s, kind) {
-  const pr = project(s);
-  const body = [...pr.context, ...pr.chats].map(i => i.text).join('\n\n---\n\n');
-  let out = await llm(`${PROMPTS[kind]}\n\nProject material:\n\n${body}`);
-  if (out === null) out = ('(Set ANTHROPIC_API_KEY for AI output. Raw material below.)\n\n' + body).slice(0, 6000);
+  const dir = path.join(PROJ, s), pr = idea(s);
+  if (!pr.chats.length && !pr.context.length) throw new Error('Add a chat or some context first.');
+  const out = await claude(
+    `${PROMPTS[kind]}\n\n` +
+    'Everything about this idea is in the current folder: conversations in chats/, notes and references in context/, ' +
+    'and anything generated earlier in outcomes/. Read all of chats/ and context/ before writing. ' +
+    'Reply with only the finished document in markdown, with no preamble.',
+    dir
+  );
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  wr(path.join(PROJ, s, 'outcomes', `${kind}-${stamp}.md`),
-    `# ${kind[0].toUpperCase() + kind.slice(1)} ${d.toLocaleString()}\n\n${out}`);
+  wr(path.join(dir, 'outcomes', `${kind}-${stamp}.md`),
+    `# ${kind[0].toUpperCase() + kind.slice(1)} · ${d.toLocaleString()}\n\n${out}`);
 }
 
 const send = (res, obj, code = 200, type = 'application/json') => {
@@ -93,30 +155,50 @@ function serveStatic(res, p) {
 http.createServer(async (req, res) => {
   try {
     const p = req.url.split('?')[0]; let m;
+    // Only this app (served from localhost) may make changes; blocks other sites posting to the local API.
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return send(res, { error: 'forbidden' }, 403);
+    }
+    if (p === '/api/config') {
+      if (req.method === 'POST') use(setRoot((await readBody(req)).root));
+      return send(res, { root: ROOT, suggested: SUGGESTED });
+    }
+    if (p === '/api/pick-folder' && req.method === 'POST') return send(res, { path: await pickFolder() });
+    if (p.startsWith('/api/') && !ROOT) return send(res, { error: 'No folder chosen yet.', needsSetup: true }, 409);
+
     if (req.method === 'GET') {
-      if (p === '/api/state') return send(res, { inbox: items(INBOX), projects: fs.readdirSync(PROJ).sort() });
+      if (p === '/api/state') {
+        const ideas = fs.readdirSync(PROJ, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
+        return send(res, { inbox: items(INBOX), ideas, lastSync });
+      }
       if ((m = p.match(/^\/api\/inbox\/([\w-]+)$/))) return send(res, { text: rd(path.join(INBOX, m[1] + '.md')) });
-      if ((m = p.match(/^\/api\/project\/([\w-]+)$/))) return send(res, project(m[1]));
+      if ((m = p.match(/^\/api\/idea\/([\w-]+)$/))) return send(res, idea(m[1]));
       if (p.startsWith('/api/')) return send(res, { error: 'not found' }, 404);
       return serveStatic(res, p);
     }
     const d = await readBody(req);
+    if (p === '/api/sync') return send(res, { synced: sync(), lastSync });
     if (p === '/api/chat') {
       wr(path.join(INBOX, uniq(INBOX, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
     } else if (p === '/api/flag') {
       if (!/^[\w-]+$/.test(d.id)) throw new Error('bad id');
+      if (fs.existsSync(path.join(PROJ, d.id))) throw new Error('An idea with this name already exists.');
       const dst = path.join(PROJ, d.id, 'chats', d.id + '.md');
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.renameSync(path.join(INBOX, d.id + '.md'), dst);
       fs.mkdirSync(path.join(PROJ, d.id, 'context'), { recursive: true });
-    } else if ((m = p.match(/^\/api\/project\/([\w-]+)\/add$/))) {
+    } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/add$/))) {
       const sub = d.kind === 'chats' ? 'chats' : 'context', dir = path.join(PROJ, m[1], sub);
       wr(path.join(dir, uniq(dir, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
-    } else if ((m = p.match(/^\/api\/project\/([\w-]+)\/generate$/))) {
+    } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/generate$/))) {
       await generate(m[1], PROMPTS[d.kind] ? d.kind : 'summary');
     }
     send(res, { ok: true });
   } catch (e) {
     send(res, { error: e.message }, 500);
   }
-}).listen(8765, '127.0.0.1', () => console.log('Chat Tracker API -> http://localhost:8765'));
+}).listen(8765, '127.0.0.1', () => {
+  console.log('Chat Tracker API -> http://localhost:8765');
+  console.log(ROOT ? 'Data folder: ' + ROOT : 'No data folder yet: open the app to choose one.');
+});

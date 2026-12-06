@@ -1,18 +1,22 @@
 #!/usr/bin/env node
-// Fills data/inbox with your Claude chats as markdown.
+// Pulls your Claude chats into the Chat Tracker inbox as markdown.
+// The server runs syncCode() automatically; you can also run it by hand:
 //   node sync.js                      one-time sync of Claude Code sessions (~/.claude/projects)
-//   node sync.js --watch              keep syncing Claude Code sessions every 60s
 //   node sync.js --export file.json   import conversations.json from a claude.ai data export
-// Re-running is safe: chats are tracked in data/.synced.json and updated in place,
-// even after you flag them and they move into a project's chats/ folder.
+// Re-running is safe: chats are tracked in <folder>/.synced.json and updated in place,
+// even after you flag them and they move into an idea's chats/ folder.
 const fs = require('fs'), path = require('path'), os = require('os');
+const { getRoot, dirs } = require('./config');
 
-const ROOT = path.join(__dirname, 'data');
-const INBOX = path.join(ROOT, 'inbox'), PROJ = path.join(ROOT, 'projects');
-const STATE = path.join(ROOT, '.synced.json');
-fs.mkdirSync(INBOX, { recursive: true });
-fs.mkdirSync(PROJ, { recursive: true });
-const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {};
+// Module state for the current data folder; open(root) switches it.
+let ROOT, INBOX, PROJ, STATE, state;
+function open(root) {
+  ({ ROOT, INBOX, PROJ } = dirs(root));
+  STATE = path.join(ROOT, '.synced.json');
+  fs.mkdirSync(INBOX, { recursive: true });
+  fs.mkdirSync(PROJ, { recursive: true });
+  try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { state = {}; }
+}
 const saveState = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 1));
 
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'untitled';
@@ -40,11 +44,16 @@ function put(key, version, title, body) {
   const name = s ? s.name : newName(title);
   const where = (s && locate(name)) || path.join(INBOX, name + '.md');
   fs.writeFileSync(where, `# ${title}\n\n${body}`);
+  // Date the file by the conversation, not the sync, so the inbox sorts by when you chatted.
+  const t = new Date(version);
+  if (!isNaN(t)) fs.utimesSync(where, t, t);
   state[key] = { name, v: version };
   return true;
 }
 
-function syncCode() {
+// Sync Claude Code sessions into `root`. Returns how many chats were added or updated.
+function syncCode(root) {
+  if (root) open(root);
   const base = path.join(os.homedir(), '.claude', 'projects');
   if (!fs.existsSync(base)) { console.log('No Claude Code sessions found at', base); return 0; }
   let n = 0;
@@ -71,10 +80,12 @@ function syncCode() {
       if (put(key, mtime, title, `_Claude Code · ${dir}_\n\n` + msgs.map(([r, t]) => `**${r}:**\n${t}`).join('\n\n'))) n++;
     }
   }
+  if (n) saveState();
   return n;
 }
 
-function syncExport(file) {
+function syncExport(file, root) {
+  if (root) open(root);
   const convos = JSON.parse(fs.readFileSync(file, 'utf8'));
   let n = 0;
   for (const c of convos) {
@@ -83,19 +94,21 @@ function syncExport(file) {
     if (put('web:' + c.uuid, c.updated_at || c.created_at, c.name || 'Untitled chat',
       `_claude.ai · ${c.created_at}_\n\n` + body)) n++;
   }
+  if (n) saveState();
   return n;
 }
 
-const a = process.argv.slice(2);
-if (a[0] === '--export') {
-  if (!a[1]) { console.error('Usage: node sync.js --export conversations.json'); process.exit(1); }
-  console.log(`Imported ${syncExport(a[1])} claude.ai chats`);
-  saveState();
-} else {
-  console.log(`Synced ${syncCode()} Claude Code sessions`);
-  saveState();
-  if (a[0] === '--watch') {
-    console.log('Watching every 60s...');
-    setInterval(() => { const n = syncCode(); saveState(); if (n) console.log(`Synced ${n} sessions`); }, 60000);
+module.exports = { syncCode, syncExport };
+
+
+if (require.main === module) {
+  const root = getRoot();
+  if (!root) { console.error('No data folder chosen yet. Open the app (npm run dev) and pick one first.'); process.exit(1); }
+  const a = process.argv.slice(2);
+  if (a[0] === '--export') {
+    if (!a[1]) { console.error('Usage: node sync.js --export conversations.json'); process.exit(1); }
+    console.log(`Imported ${syncExport(a[1], root)} claude.ai chats`);
+  } else {
+    console.log(`Synced ${syncCode(root)} Claude Code sessions`);
   }
 }

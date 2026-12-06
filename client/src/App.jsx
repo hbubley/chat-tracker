@@ -1,25 +1,34 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { get, post } from './api.js';
 import Sidebar from './components/Sidebar.jsx';
 import NewChat from './components/NewChat.jsx';
 import ChatView from './components/ChatView.jsx';
 import ProjectView from './components/ProjectView.jsx';
+import Setup from './components/Setup.jsx';
 import Icon from './components/Icon.jsx';
 import { btnPrimary, h1 } from './components/ui.js';
 
 export default function App() {
+  const [config, setConfig] = useState(null); // { root, suggested } once loaded
+  const [configError, setConfigError] = useState(null);
   const [state, setState] = useState({ inbox: [], projects: [] });
-  // view: { type: 'empty' | 'new' | 'chat' | 'project', id? }
+  // view: { type: 'empty' | 'new' | 'chat' | 'project' | 'setup', id? }
   const [view, setView] = useState({ type: 'empty' });
+  const ready = !!config?.root && view.type !== 'setup';
+  const readyRef = useRef(false);
+  readyRef.current = ready;
 
   const refresh = useCallback(() => get('/api/state').then(setState).catch(console.error), []);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    get('/api/config').then(setConfig).catch(e => setConfigError(e.message));
+  }, []);
+  useEffect(() => { if (config?.root) refresh(); }, [config?.root, refresh]);
 
   // "N" opens a new chat when not typing somewhere.
   useEffect(() => {
     const onKey = e => {
       const t = e.target.tagName;
-      if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && t !== 'INPUT' && t !== 'TEXTAREA') {
+      if (e.key.toLowerCase() === 'n' && readyRef.current && !e.metaKey && !e.ctrlKey && !e.altKey && t !== 'INPUT' && t !== 'TEXTAREA') {
         e.preventDefault();
         setView({ type: 'new' });
       }
@@ -38,12 +47,39 @@ export default function App() {
     ? state.inbox.find(c => c.id === view.id)?.title ?? view.id
     : view.id;
 
+  if (configError) {
+    return (
+      <div className="grid min-h-full place-items-center p-6 text-center text-fg-2">
+        <p>Can't reach the Chat Tracker server ({configError}). Is <code className="font-mono">npm run dev</code> running?</p>
+      </div>
+    );
+  }
+  if (!config) return null;
+
+  if (!ready) {
+    return (
+      <Setup
+        current={config.root}
+        suggested={config.suggested}
+        onCancel={config.root ? () => setView({ type: 'empty' }) : null}
+        onDone={root => {
+          setState({ inbox: [], projects: [] });
+          setConfig(c => ({ ...c, root }));
+          setView({ type: 'empty' });
+          refresh();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col md:flex-row min-h-full md:h-full">
       <Sidebar
         inbox={state.inbox}
         projects={state.projects}
         view={view}
+        root={config.root}
+        onChangeFolder={() => setView({ type: 'setup' })}
         onNew={() => setView({ type: 'new' })}
         onChat={id => setView({ type: 'chat', id })}
         onProject={id => setView({ type: 'project', id })}
