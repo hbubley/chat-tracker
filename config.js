@@ -43,4 +43,4 @@ const dirs = root => ({
   PROJ: path.join(root, 'ideas'),
 });
 
-module.exports = { getRoot, setRoot, dirs, SUGGESTED, CONFIG_FILE };
+module.exports = { getRoot, setRoot, dirs, expand, SUGGESTED, CONFIG_FILE };

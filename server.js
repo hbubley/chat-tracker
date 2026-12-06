@@ -6,7 +6,7 @@
 // Claude Code sessions are synced into the inbox automatically (see sync.js), and
 // summaries / skills / plans are written by your installed `claude` CLI, using your normal login.
 const http = require('http'), fs = require('fs'), path = require('path'), { execFile, spawn } = require('child_process');
-const { getRoot, setRoot, dirs, SUGGESTED } = require('./config');
+const { getRoot, setRoot, dirs, expand, SUGGESTED } = require('./config');
 const { syncCode } = require('./sync');
 
 const DIST = path.join(__dirname, 'client', 'dist');
@@ -37,9 +37,13 @@ use(getRoot());
 setInterval(sync, 60_000);
 
 // Native folder picker (macOS). Resolves to a path, or null if cancelled.
-function pickFolder() {
+const PICK_PROMPTS = {
+  data: 'Choose where Chat Tracker keeps your chats',
+  code: 'Choose the code folder for this project',
+};
+function pickFolder(purpose) {
   if (process.platform !== 'darwin') return Promise.reject(new Error('Browse is only available on macOS. Type a path instead.'));
-  const script = 'POSIX path of (choose folder with prompt "Choose where Chat Tracker keeps your chats")';
+  const script = `POSIX path of (choose folder with prompt "${PICK_PROMPTS[purpose] || PICK_PROMPTS.data}")`;
   return new Promise((ok, fail) => execFile('osascript', ['-e', script], (err, out) => {
     if (err) return /-128/.test(String(err.message)) ? ok(null) : fail(err);
     ok(out.trim().replace(/\/$/, '') || '/');
@@ -73,8 +77,30 @@ function items(dir, withText) {
       return o;
     });
 }
+// An idea's folder can carry idea.json: { title, stage: 'idea' | 'project', codeDir, promoted }.
+const humanize = s => { const t = s.replace(/[-_]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+const metaPath = id => path.join(PROJ, id, 'idea.json');
+function meta(id) {
+  let m = {};
+  try { m = JSON.parse(rd(metaPath(id))); } catch {}
+  return { title: m.title || humanize(id), stage: m.stage === 'project' ? 'project' : 'idea', codeDir: m.codeDir || null, ...m };
+}
+const saveMeta = (id, m) => wr(metaPath(id), JSON.stringify(m, null, 2) + '\n');
+const ideaIds = () => fs.readdirSync(PROJ, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+function mustIdea(id) {
+  if (!/^[\w-]+$/.test(id) || !fs.existsSync(path.join(PROJ, id))) throw new Error('That idea no longer exists.');
+}
+// Unique folder name for a new idea.
+const uniqDir = (dir, name) => {
+  const base = slug(name); let n = base, i = 2;
+  while (fs.existsSync(path.join(dir, n))) n = `${base}-${i++}`;
+  return n;
+};
+
 const idea = s => ({
   id: s,
+  dir: path.join(PROJ, s),
+  ...meta(s),
   chats: items(path.join(PROJ, s, 'chats'), true),
   context: items(path.join(PROJ, s, 'context'), true),
   outcomes: items(path.join(PROJ, s, 'outcomes'), true),
@@ -164,16 +190,19 @@ http.createServer(async (req, res) => {
       if (req.method === 'POST') use(setRoot((await readBody(req)).root));
       return send(res, { root: ROOT, suggested: SUGGESTED });
     }
-    if (p === '/api/pick-folder' && req.method === 'POST') return send(res, { path: await pickFolder() });
+    if (p === '/api/pick-folder' && req.method === 'POST') return send(res, { path: await pickFolder((await readBody(req)).purpose) });
     if (p.startsWith('/api/') && !ROOT) return send(res, { error: 'No folder chosen yet.', needsSetup: true }, 409);
 
     if (req.method === 'GET') {
       if (p === '/api/state') {
-        const ideas = fs.readdirSync(PROJ, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
+        const ideas = ideaIds().map(id => {
+          const m = meta(id);
+          return { id, title: m.title, stage: m.stage, updated: fs.statSync(path.join(PROJ, id)).mtimeMs };
+        }).sort((a, b) => a.title.localeCompare(b.title));
         return send(res, { inbox: items(INBOX), ideas, lastSync });
       }
       if ((m = p.match(/^\/api\/inbox\/([\w-]+)$/))) return send(res, { text: rd(path.join(INBOX, m[1] + '.md')) });
-      if ((m = p.match(/^\/api\/idea\/([\w-]+)$/))) return send(res, idea(m[1]));
+      if ((m = p.match(/^\/api\/idea\/([\w-]+)$/))) { mustIdea(m[1]); return send(res, idea(m[1])); }
       if (p.startsWith('/api/')) return send(res, { error: 'not found' }, 404);
       return serveStatic(res, p);
     }
@@ -182,16 +211,56 @@ http.createServer(async (req, res) => {
     if (p === '/api/chat') {
       wr(path.join(INBOX, uniq(INBOX, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
     } else if (p === '/api/flag') {
+      // Move an inbox chat into an existing idea ({ into }) or a new one ({ name }, defaulting to the chat's title).
       if (!/^[\w-]+$/.test(d.id)) throw new Error('bad id');
-      if (fs.existsSync(path.join(PROJ, d.id))) throw new Error('An idea with this name already exists.');
-      const dst = path.join(PROJ, d.id, 'chats', d.id + '.md');
+      const src = path.join(INBOX, d.id + '.md');
+      if (!fs.existsSync(src)) throw new Error('That chat is no longer in the inbox.');
+      let target;
+      if (d.into) {
+        mustIdea(d.into);
+        target = d.into;
+      } else {
+        const title = String(d.name || '').trim() || titleOf(head(src), humanize(d.id));
+        target = uniqDir(PROJ, title);
+        fs.mkdirSync(path.join(PROJ, target, 'context'), { recursive: true });
+        saveMeta(target, { title, stage: 'idea', created: Date.now() });
+      }
+      const dst = path.join(PROJ, target, 'chats', d.id + '.md');
+      if (fs.existsSync(dst)) throw new Error('That idea already has a chat with this name.');
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.renameSync(path.join(INBOX, d.id + '.md'), dst);
-      fs.mkdirSync(path.join(PROJ, d.id, 'context'), { recursive: true });
+      fs.renameSync(src, dst);
+      return send(res, { ok: true, idea: target });
+    } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/update$/))) {
+      // Rename, promote to / demote from project, or set the project's code folder.
+      mustIdea(m[1]);
+      const cur = meta(m[1]);
+      if (d.title !== undefined) {
+        if (!String(d.title).trim()) throw new Error('Give it a name.');
+        cur.title = String(d.title).trim();
+      }
+      if (d.stage !== undefined) {
+        if (!['idea', 'project'].includes(d.stage)) throw new Error('bad stage');
+        if (d.stage === 'project' && cur.stage !== 'project') cur.promoted = Date.now();
+        cur.stage = d.stage;
+      }
+      if (d.codeDir !== undefined) {
+        const dir = expand(d.codeDir);
+        if (!dir) cur.codeDir = null;
+        else {
+          if (!path.isAbsolute(dir)) throw new Error('Use a full path for the code folder, like ~/Desktop/code/my-app.');
+          if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new Error('That path is a file, not a folder.');
+          fs.mkdirSync(dir, { recursive: true });
+          cur.codeDir = path.resolve(dir);
+        }
+      }
+      saveMeta(m[1], cur);
+      return send(res, idea(m[1]));
     } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/add$/))) {
+      mustIdea(m[1]);
       const sub = d.kind === 'chats' ? 'chats' : 'context', dir = path.join(PROJ, m[1], sub);
       wr(path.join(dir, uniq(dir, d.title) + '.md'), `# ${d.title}\n\n${d.text}`);
     } else if ((m = p.match(/^\/api\/idea\/([\w-]+)\/generate$/))) {
+      mustIdea(m[1]);
       await generate(m[1], PROMPTS[d.kind] ? d.kind : 'summary');
     }
     send(res, { ok: true });

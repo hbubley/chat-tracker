@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import Icon, { humanize } from './Icon.jsx';
+import Icon from './Icon.jsx';
 import { btnPrimary, count } from './ui.js';
 
 // "3m", "5h", "2d", or a short date.
@@ -53,6 +53,8 @@ export default function Sidebar({ inbox, ideas, view, root, syncing, onSync, onN
   const needle = q.trim().toLowerCase();
   const matches = needle ? inbox.filter(c => c.title.toLowerCase().includes(needle)) : inbox;
   const shown = matches.slice(0, limit);
+  const projects = ideas.filter(i => i.stage === 'project');
+  const looseIdeas = ideas.filter(i => i.stage !== 'project');
 
   return (
     <aside className="flex flex-col gap-3.5 shrink-0 w-full md:w-[280px] px-3 py-4 bg-panel border-b md:border-b-0 md:border-r border-line md:overflow-hidden">
@@ -68,15 +70,34 @@ export default function Sidebar({ inbox, ideas, view, root, syncing, onSync, onN
       </button>
 
       <nav className="flex flex-col gap-px min-h-0 md:overflow-y-auto -mx-1 px-1">
-        <SectionHead title="Ideas" n={ideas.length} />
-        {ideas.length === 0 && <div className="px-2 py-1 text-[12.5px] text-fg-3">Flag a chat to start one</div>}
-        {ideas.map(p => (
+        {projects.length > 0 && (
+          <>
+            <SectionHead title="Projects" n={projects.length} />
+            {projects.map(p => (
+              <Row
+                key={p.id}
+                icon="rocket"
+                label={p.title}
+                active={view.type === 'idea' && view.id === p.id}
+                onClick={() => onIdea(p.id)}
+              />
+            ))}
+          </>
+        )}
+
+        <SectionHead title="Ideas" n={looseIdeas.length} />
+        {looseIdeas.length === 0 && (
+          <div className="px-2 py-1 text-[12.5px] text-fg-3">
+            {projects.length ? 'Flag a chat to start a new one' : 'Flag a chat to start one'}
+          </div>
+        )}
+        {looseIdeas.map(p => (
           <Row
-            key={p}
+            key={p.id}
             icon="spark"
-            label={humanize(p)}
-            active={view.type === 'idea' && view.id === p}
-            onClick={() => onIdea(p)}
+            label={p.title}
+            active={view.type === 'idea' && view.id === p.id}
+            onClick={() => onIdea(p.id)}
           />
         ))}
 

@@ -53,10 +53,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  async function flag(id) {
-    await post('/api/flag', { id });
+  // target: { into: ideaId } to add to an existing idea, or { name } to start a new one.
+  async function flag(id, target) {
+    const { idea } = await post('/api/flag', { id, ...target });
     await refresh();
-    setView({ type: 'idea', id });
+    setView({ type: 'idea', id: idea });
   }
 
   const title = view.type === 'chat'
@@ -109,8 +110,8 @@ export default function App() {
             </div>
             <h1 className={h1 + ' !text-xl'}>Every Claude chat, in one place.</h1>
             <p className="max-w-[400px] mt-2 mb-[22px] text-fg-2">
-              Your Claude Code sessions land in the inbox automatically. Flag the ones worth keeping to turn them
-              into ideas, then have Claude write a summary, a skill or a build plan from them.
+              Your Claude Code sessions land in the inbox automatically. Flag the good ones into ideas, and
+              promote an idea to a project when you're ready to build it.
             </p>
             <div className="flex items-center gap-2">
               <button className={btnPrimary} onClick={syncNow} disabled={syncing}>
@@ -128,8 +129,8 @@ export default function App() {
         {view.type === 'new' && (
           <NewChat onSaved={() => { refresh(); setView({ type: 'empty' }); }} />
         )}
-        {view.type === 'chat' && <ChatView key={view.id} id={view.id} title={title} onFlag={flag} />}
-        {view.type === 'idea' && <IdeaView key={view.id} id={view.id} />}
+        {view.type === 'chat' && <ChatView key={view.id} id={view.id} title={title} ideas={state.ideas} onFlag={flag} />}
+        {view.type === 'idea' && <IdeaView key={view.id} id={view.id} onChange={refresh} />}
       </main>
     </div>
   );
